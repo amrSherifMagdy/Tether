@@ -165,8 +165,9 @@ String? importantReason(String type, Map<String, dynamic> p, String title) {
     case 'type':
       final t = '${p['text']}';
       if (_has(t, _typeWords)) return 'typing something that looks sensitive';
-      if (_cardLike.hasMatch(t))
+      if (_cardLike.hasMatch(t)) {
         return 'typing what looks like a card or ID number';
+      }
       if (_has(title, [
         'password',
         'sign in',
@@ -178,28 +179,32 @@ String? importantReason(String type, Map<String, dynamic> p, String title) {
       return null;
     case 'key':
       final c = '${p['combo']}'.toLowerCase().replaceAll(' ', '');
-      if (_dangerKeys.contains(c))
+      if (_dangerKeys.contains(c)) {
         return 'a key that closes, deletes or opens system tools ($c)';
+      }
       if ((c == 'enter' || c == 'space') && _has(title, _titleWords)) {
         return 'confirming in a window titled "$title"';
       }
       return null;
     case 'click':
-      if (_has(title, _titleWords))
+      if (_has(title, _titleWords)) {
         return 'clicking in a window titled "$title"';
+      }
       return null;
     case 'open_url':
       final u = '${p['url']}'.toLowerCase();
       if (u.startsWith('http://')) return 'opening an unencrypted link';
 if (u.startsWith('file://')) return 'opening a non-HTTPS file link';
       final path = u.split('?').first;
-      if (_downloadExt.any(path.endsWith))
+      if (_downloadExt.any(path.endsWith)) {
         return 'opening a file download link';
+      }
       if (_has(u, _urlWords)) return 'opening a bank, payment or account page';
       return null;
     case 'open_app':
-      if (_has('${p['name']}', _appWords))
+      if (_has('${p['name']}', _appWords)) {
         return 'opening a system or installer tool';
+      }
       return null;
   }
   return null;

@@ -23,6 +23,7 @@ void main() {
       final cmd = AllowedCommand('open_docs', {
         'description': 'Open Docs',
         'type': 'openUrl',
+        'url': 'https://example.org/docs',
         'allowExtraArgs': true,
         'extraArgPattern': r'[a-zA-Z0-9_-]+',
         'maxExtraArgs': 1,

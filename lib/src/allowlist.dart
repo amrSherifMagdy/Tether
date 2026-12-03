@@ -7,7 +7,9 @@ class AllowedCommand {
     : description = j['description'] as String? ?? key,
       openUrl = j['type'] == 'openUrl' ? Uri.parse(j['url'] as String) : null,
       executable = (j['executable'] as String?) ?? '',
-      fixedArgs = List<String>.from(j['fixedArgs'] ?? const []),
+      fixedArgs = List<String>.from(
+        (j['fixedArgs'] as List<Object?>?) ?? const <Object?>[],
+      ),
       allowExtraArgs = j['allowExtraArgs'] == true,
       extraArgPattern = _compileAnchored(j['extraArgPattern'] as String?),
       maxExtraArgs = (j['maxExtraArgs'] ?? 0) as int;
@@ -23,6 +25,10 @@ return RegExp(anchored);
 
   /// Fixed URL for type=openUrl commands. Opened with the OS URL API, never a shell, never remote-supplied.
   final Uri? openUrl;
+
+  /// True for commands that open a fixed URL (type=openUrl).
+  bool get isUrl => openUrl != null;
+
   final List<String> fixedArgs;
   final bool allowExtraArgs;
   final RegExp? extraArgPattern;
@@ -34,8 +40,9 @@ return RegExp(anchored);
     if (!allowExtraArgs) return 'This command does not accept arguments';
     if (args.length > maxExtraArgs) return 'Too many arguments';
     final p = extraArgPattern;
-    if (p != null && !args.every(p.hasMatch))
+    if (p != null && !args.every(p.hasMatch)) {
       return 'Argument rejected by pattern';
+    }
     return null;
   }
 }
