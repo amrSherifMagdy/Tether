@@ -9,11 +9,14 @@ class AllowedCommand {
       executable = (j['executable'] as String?) ?? '',
       fixedArgs = List<String>.from(j['fixedArgs'] ?? const []),
       allowExtraArgs = j['allowExtraArgs'] == true,
-      extraArgPattern = j['extraArgPattern'] != null
-          ? RegExp(j['extraArgPattern'] as String)
-          : null,
+      extraArgPattern = _compileAnchored(j['extraArgPattern'] as String?),
       maxExtraArgs = (j['maxExtraArgs'] ?? 0) as int;
-
+  static RegExp? _compileAnchored(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+final anchored = (raw.startsWith('^') && raw.endsWith(r'$')) ? raw : '^(?:$raw)\$';
+return RegExp(anchored);
+  }
+  
   final String key;
   final String description;
   final String executable;
