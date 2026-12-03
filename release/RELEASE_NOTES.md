@@ -1,6 +1,6 @@
 # Tether (Windows)
 
-**Download `Tether-windows.zip`** below, unzip it anywhere, and run `Tether.exe`. No Flutter, no Git. If Windows says a DLL is missing, install the Microsoft Visual C++ Redistributable (x64). Windows SmartScreen may warn because the app is not code-signed: More info > Run anyway.
+**Download `Tether-windows.zip`** below, unzip it anywhere, and run `Tether.exe`. No Flutter, no Git. If Windows says a DLL is missing, install the Microsoft Visual C++ Redistributable (x64). Windows SmartScreen may warn because this build is not code-signed, and it has not yet been tested on an ordinary Windows machine with its protections turned on. If Windows or Defender warns you, do not override your security protections: stop and wait for a signed build.
 
 1. Open the app, read the notice, tap "I understand".
 2. Sign up inside the app with your email. Open the verification email, click the link, then come back to the app and sign in. (The link opens a page saying "Email confirmed". Close it.)
@@ -17,7 +17,7 @@ Only your public Supabase project URL and its publishable key are inside the app
 
 # Tether (ويندوز)
 
-نزّل `Tether-windows.zip`، فُكّه، وشغّل `Tether.exe`. من غير Flutter ولا Git. لو ظهرت رسالة DLL ناقص نزّل Visual C++ Redistributable (x64). ويندوز ممكن يحذّر لأن التطبيق مش موقّع: More info ثم Run anyway.
+نزّل `Tether-windows.zip`، فُكّه، وشغّل `Tether.exe`. من غير Flutter ولا Git. لو ظهرت رسالة DLL ناقص نزّل Visual C++ Redistributable (x64). التطبيق مش موقّع، والبناء ده لسه ما اتجربش على جهاز ويندوز عادي بحماياته شغالة. لو ويندوز أو Defender طلّعلك تحذير، متتجاوزش الحماية: وقّف واستنى نسخة موقّعة.
 
 1. افتح التطبيق، اقرأ التنبيه، واضغط "فاهم".
 2. سجّل حساب جوه التطبيق بإيميلك. افتح إيميل التأكيد، اضغط اللينك، وارجع للتطبيق وسجّل دخول.
