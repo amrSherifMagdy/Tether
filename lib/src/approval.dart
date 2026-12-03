@@ -103,6 +103,10 @@ const _appWords = [
   'services',
   'task scheduler',
   'group policy',
+'python',
+'wsl',
+'mshta',
+'rundll32',
 ];
 
 const _urlWords = [
@@ -130,6 +134,9 @@ const _downloadExt = [
   '.iso',
   '.vbs',
   '.jar',
+'.hta',
+'.lnk',
+'.7z',
 ];
 
 const _dangerKeys = {
@@ -142,6 +149,11 @@ const _dangerKeys = {
   'ctrl+shift+esc',
   'ctrl+alt+delete',
   'win+r',
+'win+x',
+'win+s',
+'win+e',
+'ctrl+v',
+'alt+enter',
 };
 
 final _cardLike = RegExp(r'(?:\d[ -]?){13,19}');
@@ -179,6 +191,7 @@ String? importantReason(String type, Map<String, dynamic> p, String title) {
     case 'open_url':
       final u = '${p['url']}'.toLowerCase();
       if (u.startsWith('http://')) return 'opening an unencrypted link';
+if (u.startsWith('file://')) return 'opening a non-HTTPS file link';
       final path = u.split('?').first;
       if (_downloadExt.any(path.endsWith))
         return 'opening a file download link';
@@ -212,4 +225,27 @@ String describeAction(String type, Map<String, dynamic> p, String title) {
       return 'open app "${cut('${p['name']}', 30)}"';
   }
   return type;
+}
+
+class ApprovalRateLimiter {
+static const int maxAutoBurst = 15;
+final Duration window;
+final List<DateTime> _timestamps = [];
+
+ApprovalRateLimiter({this.window = const Duration(seconds: 10)});
+
+String? checkBurst(String type) {
+if (_passive.contains(type)) return null;
+final now = DateTime.now();
+_timestamps.removeWhere((t) => now.difference(t) > window);
+if (_timestamps.length >= maxAutoBurst) {
+return 'auto-action rate limit exceeded ($maxAutoBurst in ${window.inSeconds}s)';
+}
+_timestamps.add(now);
+return null;
+}
+
+void reset() {
+_timestamps.clear();
+}
 }
