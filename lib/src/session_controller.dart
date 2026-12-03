@@ -381,7 +381,7 @@ class SessionController extends ChangeNotifier {
             'session ended before step ${i + 2}. Done so far: $result',
           );
         }
-        await Future.delayed(const Duration(milliseconds: 120));
+        await Future<void>.delayed(const Duration(milliseconds: 120));
         final st = steps[i]['type'] as String;
         final sp = steps[i]['params'] as Map<String, dynamic>;
         await log.add('ACTION $aid step ${i + 2} $st $sp');
@@ -395,7 +395,7 @@ class SessionController extends ChangeNotifier {
         }
       }
       if (type != 'screenshot') {
-        await Future.delayed(const Duration(milliseconds: 150));
+        await Future<void>.delayed(const Duration(milliseconds: 150));
       }
       // Capture here, then upload the frame and write the result at the same time (one round trip saved).
       final row = await _capture(actionId: aid);
@@ -573,13 +573,13 @@ class SessionController extends ChangeNotifier {
       case 'screenshot':
         return 'ok';
       case 'move':
-        await w.call({'op': 'move', 'x': _sx(p['x']), 'y': _sy(p['y'])});
+        await w.call({'op': 'move', 'x': _sx(p['x'] as num), 'y': _sy(p['y'] as num)});
         return 'moved';
       case 'click':
         await w.call({
           'op': 'click',
-          'x': _sx(p['x']),
-          'y': _sy(p['y']),
+          'x': _sx(p['x'] as num),
+          'y': _sy(p['y'] as num),
           'button': p['button'] ?? 'left',
           'count': (p['count'] ?? 1) as num,
         });
@@ -587,8 +587,8 @@ class SessionController extends ChangeNotifier {
       case 'scroll':
         await w.call({
           'op': 'scroll',
-          'x': _sx(p['x']),
-          'y': _sy(p['y']),
+          'x': _sx(p['x'] as num),
+          'y': _sy(p['y'] as num),
           'dy': (p['dy'] as num).round(),
         });
         return 'scrolled';
@@ -616,9 +616,9 @@ class SessionController extends ChangeNotifier {
             {'vk': 0x5B, 'ext': 1},
           ],
         });
-        await Future.delayed(const Duration(milliseconds: 800));
+        await Future<void>.delayed(const Duration(milliseconds: 800));
         await w.call({'op': 'type', 'text': p['name']});
-        await Future.delayed(const Duration(milliseconds: 1000));
+        await Future<void>.delayed(const Duration(milliseconds: 1000));
         await w.call({
           'op': 'key',
           'keys': [
@@ -627,7 +627,7 @@ class SessionController extends ChangeNotifier {
         });
         return 'asked Windows to open ${p['name']}';
       case 'wait':
-        await Future.delayed(Duration(milliseconds: (p['ms'] as num).toInt()));
+        await Future<void>.delayed(Duration(milliseconds: (p['ms'] as num).toInt()));
         return 'waited';
     }
     throw StateError('unsupported');
@@ -856,7 +856,7 @@ class SessionController extends ChangeNotifier {
       final rows = await sb
           .from('controllers')
           .select('public_key')
-          .eq('id', cid);
+          .eq('id', '$cid');
       if (rows.isEmpty) return 'unknown controller';
       pub = '${rows.first['public_key']}';
       _keyCache['$cid'] = pub;

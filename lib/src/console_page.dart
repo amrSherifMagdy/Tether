@@ -81,7 +81,9 @@ class _CommandsTabState extends State<_CommandsTab> {
     try {
       await sb.from('commands').insert({
         'command_key': key,
-        'args': _args.text.trim().isEmpty ? [] : [_args.text.trim()],
+        'args': _args.text.trim().isEmpty
+            ? <String>[]
+            : <String>[_args.text.trim()],
       });
       _key.clear();
       _args.clear();

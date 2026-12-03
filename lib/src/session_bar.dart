@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'approval.dart';
 import 'session_controller.dart';
-import 'version.dart';
 
 /// Always-on-top green bar shown for the whole session.
 class SessionBar extends StatelessWidget {

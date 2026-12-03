@@ -77,9 +77,9 @@ class Native {
     final d = right ? 0x8 : 0x2, u = right ? 0x10 : 0x4;
     for (var k = 0; k < _clamp(count, 1, 2); k++) {
       mouseEvent(d, 0, 0, 0, 0);
-      await Future.delayed(const Duration(milliseconds: 25));
+      await Future<void>.delayed(const Duration(milliseconds: 25));
       mouseEvent(u, 0, 0, 0, 0);
-      await Future.delayed(const Duration(milliseconds: 40));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
     }
   }
 
@@ -89,7 +89,7 @@ class Native {
     final delta = (n > 0 ? -120 : 120) & 0xFFFFFFFF;
     for (var k = 0; k < n.abs(); k++) {
       mouseEvent(0x800, 0, 0, delta, 0);
-      await Future.delayed(const Duration(milliseconds: 15));
+      await Future<void>.delayed(const Duration(milliseconds: 15));
     }
   }
 
@@ -127,18 +127,18 @@ class Native {
       } else if (ch != 13) {
         _typeUnit(ch);
       }
-      await Future.delayed(const Duration(milliseconds: 4));
+      await Future<void>.delayed(const Duration(milliseconds: 4));
     }
   }
 
   Future<void> keys(List<List<int>> list) async {
     for (final k in list) {
       keybdEvent(k[0], 0, k[1] == 1 ? 1 : 0, 0);
-      await Future.delayed(const Duration(milliseconds: 15));
+      await Future<void>.delayed(const Duration(milliseconds: 15));
     }
     for (final k in list.reversed) {
       keybdEvent(k[0], 0, k[1] == 1 ? 3 : 2, 0);
-      await Future.delayed(const Duration(milliseconds: 15));
+      await Future<void>.delayed(const Duration(milliseconds: 15));
     }
   }
 

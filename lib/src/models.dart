@@ -20,7 +20,9 @@ class CommandDoc {
 
   String get commandKey => (data['command_key'] ?? '') as String;
   List<String> get args =>
-      List<String>.from(((data['args'] ?? const []) as List).map((e) => '$e'));
+      List<String>.from(
+        ((data['args'] ?? const <Object?>[]) as List<Object?>).map((e) => '$e'),
+      );
   String get status => (data['status'] ?? '') as String;
   String get result => (data['result'] ?? '') as String;
   DateTime? get createdAt => DateTime.tryParse('${data['created_at']}');

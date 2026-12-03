@@ -6,7 +6,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'allowlist.dart';
 import 'command_runner.dart';
 import 'local_log.dart';
-import 'account_menu.dart';
 import 'models.dart';
 import 'session_bar.dart';
 import 'session_controller.dart';
@@ -42,7 +41,7 @@ class _DesktopPageState extends State<DesktopPage> {
     _tray = AppTray(_session, _log);
     _session.loadMode();
     _session.watchPairing();
-    _tray.init().catchError((e) => _log.add('tray init failed: $e'));
+    _tray.init().catchError((Object e) => _log.add('tray init failed: $e'));
     // Live as soon as the app opens, but only once a control mode has been chosen (loadMode starts it).
     // It ends on STOP, the hotkey, or when the app closes.
     _session.addListener(() {

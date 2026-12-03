@@ -80,7 +80,7 @@ class _AuthGateState extends State<AuthGate> {
         _pass.clear();
         _pass2.clear();
       });
-    } on AuthException catch (e) {
+    } on AuthException catch (_) {
       rethrow;
     }
   });

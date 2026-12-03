@@ -58,7 +58,7 @@ class _SessionPanelState extends State<SessionPanel> {
           await sb
               .from('actions')
               .select('type,status,result,created_at')
-              .eq('session_id', s['id'])
+              .eq('session_id', '${s['id']}')
               .order('created_at', ascending: false)
               .limit(6),
         );
@@ -67,7 +67,7 @@ class _SessionPanelState extends State<SessionPanel> {
           fr = await sb
               .from('frames')
               .select()
-              .eq('session_id', s['id'])
+              .eq('session_id', '${s['id']}')
               .maybeSingle();
         }
       }
