@@ -23,7 +23,7 @@ jobs:
           channel: stable
           cache: true
       - name: Windows runner files
-        run: flutter create --platforms=windows --project-name laptop_link .
+        run: flutter create --platforms=windows --project-name tether .
       - name: Rename program to Tether.exe and set the window title
         shell: pwsh
         run: ./scripts/rename-exe.ps1
@@ -31,6 +31,8 @@ jobs:
         shell: pwsh
         run: Copy-Item assets\app_icon.ico windows\runner\resources\app_icon.ico -Force
       - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
       - run: flutter build windows --release
       - name: Package
         shell: pwsh
@@ -42,7 +44,8 @@ jobs:
           Compress-Archive -Path kit\* -DestinationPath dist\assistant-kit.zip
           Copy-Item scripts\lk.py dist\lk.py
           Copy-Item ASSISTANT.md dist\ASSISTANT.md
+          Get-ChildItem dist -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content -Path dist\SHA256SUMS.txt -Encoding utf8
       - name: Publish release
         shell: pwsh
         run: |
-          gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --title "Tether $env:TAG" --notes-file release\RELEASE_NOTES.md dist\Tether-windows.zip dist\assistant-kit.zip dist\lk.py dist\ASSISTANT.md
+          gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --title "Tether $env:TAG" --notes-file release\RELEASE_NOTES.md dist\Tether-windows.zip dist\assistant-kit.zip dist\lk.py dist\ASSISTANT.md dist\SHA256SUMS.txt
