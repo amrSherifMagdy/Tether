@@ -31,6 +31,18 @@ class CommandRunner {
     'sh',
     'bash',
     'zsh',
+'python.exe',
+'python',
+'python3.exe',
+'python3',
+'rundll32.exe',
+'rundll32',
+'regsvr32.exe',
+'regsvr32',
+'wsl.exe',
+'wsl',
+'certutil.exe',
+'certutil',
   };
 
   Future<RunResult> run(AllowedCommand cmd, List<String> extraArgs) async {
@@ -59,19 +71,25 @@ class CommandRunner {
     try {
       final proc = await Process.start(cmd.executable, args, runInShell: false);
       final out = StringBuffer();
-      proc.stdout.transform(utf8.decoder).listen(out.write);
-      proc.stderr.transform(utf8.decoder).listen(out.write);
-      final code = await proc.exitCode.timeout(
-        _timeout,
-        onTimeout: () {
-          // GUI apps (notepad, calc) keep running; that is fine.
-          return 0;
-        },
-      );
-      var text = out.toString();
-      if (text.length > _maxOutput)
-        text = '${text.substring(0, _maxOutput)}\n...(truncated)';
-      return RunResult(code == 0, text.isEmpty ? 'exit code $code' : text);
+    proc.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen(out.write);
+proc.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen(out.write);
+var timedOut = false;
+final code = await proc.exitCode.timeout(
+_timeout,
+onTimeout: () {
+timedOut = true;
+proc.kill(ProcessSignal.sigkill);
+return -1;
+},
+);
+var text = out.toString();
+if (text.length > _maxOutput) {
+text = '${text.substring(0, _maxOutput)}\n...(truncated)';
+}
+if (timedOut) {
+return RunResult(false, text.isEmpty ? 'Command timed out after ${_timeout.inSeconds}s' : '$text\nCommand timed out after ${_timeout.inSeconds}s');
+}
+return RunResult(code == 0, text.isEmpty ? 'exit code $code' : text);
     } catch (e) {
       return RunResult(false, 'Failed to start: $e');
     }
