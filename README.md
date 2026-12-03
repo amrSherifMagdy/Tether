@@ -20,7 +20,7 @@ Open the **Releases** page of this repository (right side of the repo page, "Rel
 2. Move the new `Tether-windows` folder somewhere you will keep it, for example your Documents. Do not run it from inside the zip.
 3. Open the folder and double-click **Tether.exe**.
 
-If Windows shows a blue "Windows protected your PC" window: click **More info**, then **Run anyway**. This appears because the app is new and not code-signed.
+If Windows shows a blue "Windows protected your PC" window: this build is not code-signed and has not yet been tested on an ordinary Windows machine with its protections turned on. If Windows or Defender warns you, do not override your security protections: stop and wait for a signed build.
 If it says a DLL is missing: install the free "Microsoft Visual C++ Redistributable (x64)" from Microsoft, then open Tether again.
 
 ## 3. First start
