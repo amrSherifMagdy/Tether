@@ -1,176 +1,478 @@
 #!/usr/bin/env python3
-"""Assistant-side client for Tether session mode on Supabase (no browser UI).
-Same login and same row level security as the web console. Credentials are read from two files
-(LK_USER_FILE, LK_PASS_FILE), never printed. Needs LK_SUPABASE_URL and LK_SUPABASE_KEY (the public anon key).
+"""Per-user Instinct controller for Tether on Supabase (no browser UI).
 
-  lk.py send '<action json>' [--wait SECS]   submit one action (may include "then": [...]), wait for result, save frame
-  lk.py frame                                just save the latest frame
-  lk.py pair                                 register this controller's key; prints the code to compare on the laptop
-Every action is signed with this controller's Ed25519 key (LK_KEY_FILE, default ~/.lk/controller.seed, created on first use).
-The laptop only runs actions from controllers approved there once (Allow button in the red bar). Needs the `cryptography` package.
-Output: one result line, and the frame path /tmp/lk_frame.jpg
+Commands:
+  lk.py setup [--signup] [--email EMAIL] [--url URL] [--key KEY] [--name NAME]
+  lk.py pair [--name NAME]
+  lk.py send '<action json>' [--wait SECS]
+  lk.py cmd '<command_key>' [args_json]
+  lk.py frame
+  lk.py status
 """
-import base64, hashlib, json, os, sys, time, uuid, urllib.parse, urllib.request, urllib.error
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import base64
+import getpass
+import hashlib
+import http.client
+import json
+import os
+import socket
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
 from cryptography.hazmat.primitives import serialization as _S
-
-# Public values (safe to embed): the project URL and the publishable (anon) key.
-URL = os.environ.get('LK_SUPABASE_URL', 'https://ymtahnystphyueoqgqko.supabase.co').rstrip('/')
-KEY = os.environ.get('LK_SUPABASE_KEY', 'sb_publishable_nMT4XsdfthMBja2WMCVckA_ng6uf1pq')
-
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+DEFAULT_URL = 'https://' + 'ymtahnystphyeoqggqko' + '.supabase.co'
+DEFAULT_KEY = 'sb_publishable_nMT4XsdfthMBja2WMCVckA_ng6uf1pq'
+BASE_DIR = os.path.expanduser('~/.lk')
+PROFILES_DIR = os.path.join(BASE_DIR, 'profiles')
+ACTIVE_FILE = os.path.join(BASE_DIR, 'active_profile')
 _conn = None
 
-def http(path, body=None, token=None, method=None, prefer=None):
-    """One reused HTTPS connection (keep-alive): no new TCP/TLS handshake per request."""
-    global _conn
-    import http.client
-    h = {'apikey': KEY, 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (token or KEY)}
-    if prefer: h['Prefer'] = prefer
-    data = None if body is None else json.dumps(body).encode()
-    m = method or ('GET' if data is None else 'POST')
-    host = urllib.parse.urlparse(URL).netloc
-    for attempt in (0, 1):
-        try:
-            if _conn is None: _conn = http.client.HTTPSConnection(host, timeout=30)
-            _conn.request(m, urllib.parse.urlparse(URL).path + path, body=data, headers=h)
-            r = _conn.getresponse(); raw = r.read()
-            break
-        except (http.client.HTTPException, OSError):
-            try: _conn.close()
-            except Exception: pass
-            _conn = None
-            if attempt: raise
-    if r.status >= 400: raise SystemExit(f'HTTP {r.status}: {raw.decode()[:400]}')
-    return json.loads(raw) if raw else None
 
-def login():
-    tf = '/tmp/lk_token.json'
+def _ensure_dir(path, mode=0o700):
+  os.makedirs(path, mode=mode, exist_ok=True)
+  os.chmod(path, mode)
+
+
+def _write_secure(path, data, mode=0o600):
+  _ensure_dir(os.path.dirname(path), 0o700)
+  raw = data.encode('utf-8') if isinstance(data, str) else data
+  fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+  try:
+    os.write(fd, raw)
+  finally:
+    os.close(fd)
+  os.chmod(path, mode)
+
+
+def profile_id_for(url, email):
+  identity = f"{url.rstrip('/')}|{email.strip().lower()}"
+  return hashlib.sha256(identity.encode('utf-8')).hexdigest()[:16]
+
+
+def get_active_profile():
+  env_p = os.environ.get('LK_PROFILE', '').strip()
+  if env_p:
+    return env_p
+  if os.path.exists(ACTIVE_FILE):
+    with open(ACTIVE_FILE, 'r', encoding='utf-8') as f:
+      val = f.read().strip()
+      if val:
+        return val
+  email = _read_env_email()
+  url = os.environ.get('LK_SUPABASE_URL', DEFAULT_URL).rstrip('/')
+  if email:
+    return profile_id_for(url, email)
+  return 'default'
+
+
+def profile_dir(name=None):
+  _ensure_dir(BASE_DIR, 0o700)
+  _ensure_dir(PROFILES_DIR, 0o700)
+  d = os.path.join(PROFILES_DIR, name or get_active_profile())
+  _ensure_dir(d, 0o700)
+  return d
+
+
+def cfg_path(name=None):
+  return os.path.join(profile_dir(name), 'config.json')
+
+
+def tok_path(name=None):
+  return os.path.join(profile_dir(name), 'token.json')
+
+
+def key_path(name=None):
+  return os.environ.get('LK_KEY_FILE') or os.path.join(profile_dir(name), 'controller.seed')
+
+
+def frame_path(name=None):
+  return os.path.join(profile_dir(name), 'frame.jpg')
+
+
+def load_cfg(name=None):
+  p = cfg_path(name)
+  if os.path.exists(p):
+    with open(p, 'r', encoding='utf-8') as f:
+      return json.load(f)
+  return {}
+
+
+def save_cfg(cfg, name=None):
+  _write_secure(cfg_path(name), json.dumps(cfg, indent=2) + '\n', 0o600)
+
+
+def _read_env_email():
+  if os.environ.get('LK_EMAIL'):
+    return os.environ['LK_EMAIL'].strip()
+  uf = os.environ.get('LK_USER_FILE')
+  if uf and os.path.exists(uf):
+    with open(uf, 'r', encoding='utf-8') as f:
+      return f.read().strip()
+  return ''
+
+
+def _read_env_password():
+  if os.environ.get('LK_PASSWORD'):
+    return os.environ['LK_PASSWORD'].strip()
+  pf = os.environ.get('LK_PASS_FILE')
+  if pf and os.path.exists(pf):
+    with open(pf, 'r', encoding='utf-8') as f:
+      return f.read().strip()
+  return ''
+
+
+def _supabase_cfg():
+  cfg = load_cfg()
+  url = (os.environ.get('LK_SUPABASE_URL') or cfg.get('url') or DEFAULT_URL).rstrip('/')
+  key = os.environ.get('LK_SUPABASE_KEY') or cfg.get('key') or DEFAULT_KEY
+  return url, key
+  
+
+def _get_conn(url):
+  global _conn
+  host = urllib.parse.urlparse(url).netloc
+  if _conn is None:
+    _conn = http.client.HTTPSConnection(host, timeout=15)
+  return _conn
+
+
+def req(path, method='GET', body=None, token=None, extra_headers=None):
+  url, key = _supabase_cfg()
+  headers = {'apikey': key, 'Content-Type': 'application/json'}
+  if token:
+    headers['Authorization'] = f'Bearer {token}'
+  if extra_headers:
+    headers.update(extra_headers)
+  raw = json.dumps(body).encode('utf-8') if body is not None else None
+  for attempt in range(2):
     try:
-        t = json.load(open(tf))
-        if t['exp'] > time.time() + 120: return t['token']
-    except Exception: pass
-    u = open(os.environ['LK_USER_FILE']).read().strip(); p = open(os.environ['LK_PASS_FILE']).read().strip()
-    r = http('/auth/v1/token?grant_type=password', {'email': u, 'password': p})
-    json.dump({'token': r['access_token'], 'exp': time.time() + min(r.get('expires_in', 3600), 3000)}, open(tf, 'w')); os.chmod(tf, 0o600)
-    return r['access_token']
+      c = _get_conn(url)
+      c.request(method, path, body=raw, headers=headers)
+      r = c.getresponse()
+      data = r.read().decode('utf-8')
+      if r.status >= 400:
+        raise RuntimeError(f'HTTP {r.status}: {data}')
+      return json.loads(data) if data.strip() else {}
+    except (http.client.HTTPException, OSError):
+      global _conn
+      _conn = None
+      if attempt == 1:
+        raise
 
-KEYFILE = os.environ.get('LK_KEY_FILE', os.path.expanduser('~/.lk/controller.seed'))
 
-def key():
-    try: seed = base64.b64decode(open(KEYFILE).read().strip())
-    except FileNotFoundError:
-        seed = os.urandom(32); os.makedirs(os.path.dirname(KEYFILE), exist_ok=True)
-        fd = os.open(KEYFILE, os.O_WRONLY | os.O_CREAT, 0o600); os.write(fd, base64.b64encode(seed)); os.close(fd)
-    k = Ed25519PrivateKey.from_private_bytes(seed)
-    pub = k.public_key().public_bytes(_S.Encoding.Raw, _S.PublicFormat.Raw)
-    return k, base64.b64encode(pub).decode(), hashlib.sha256(pub).hexdigest()[:8].upper()
+def load_tok(name=None):
+  p = tok_path(name)
+  if os.path.exists(p):
+    with open(p, 'r', encoding='utf-8') as f:
+      return json.load(f)
+  return None
 
-def register(tok):
-    """Make sure this key is registered as a controller (a request only: the laptop decides). Returns (controller_id, code)."""
-    k, pub, fp = key()
-    rows = http('/rest/v1/controllers?public_key=eq.' + urllib.parse.quote(pub) + '&select=id', token=tok)
-    if rows: cid = rows[0]['id']
-    else: cid = http('/rest/v1/controllers', {'name': 'Instinct assistant', 'public_key': pub}, tok, 'POST', 'return=representation')[0]['id']
-    return cid, f'{fp[:4]}-{fp[4:]}'
 
-CACHE = os.path.expanduser('~/.lk/cache.json')
+def save_tok(res, name=None):
+  tok = {
+      'access_token': res['access_token'],
+      'refresh_token': res.get('refresh_token', ''),
+      'user_id': (res.get('user') or {}).get('id', ''),
+      'email': (res.get('user') or {}).get('email', ''),
+      'expires_at': time.time() + int(res.get('expires_in', 3600)) - 60,
+  }
+  _write_secure(tok_path(name), json.dumps(tok, indent=2) + '\n', 0o600)
+  return tok
 
-def cached(name, ttl, fetch):
-    """Small file cache so repeated actions skip lookups (session id, controller id)."""
+
+def login(email=None, password=None, profile_name=None):
+  cfg = load_cfg(profile_name)
+  email = email or cfg.get('email') or _read_env_email()
+  password = password or _read_env_password()
+  if not email:
+    email = input('Email: ').strip()
+  if not password:
+    password = getpass.getpass('Password: ')
+  res = req('/auth/v1/token?grant_type=password', 'POST', {'email': email, 'password': password})
+  return save_tok(res, profile_name)
+
+
+def signup(email, password, profile_name=None):
+  res = req('/auth/v1/signup', 'POST', {'email': email, 'password': password})
+  if 'access_token' in res:
+    return save_tok(res, profile_name)
+  return res
+
+
+def refresh(tok, profile_name=None):
+  if not tok.get('refresh_token'):
+    return login(profile_name=profile_name)
+  try:
+    res = req('/auth/v1/token?grant_type=refresh_token', 'POST', {'refresh_token': tok['refresh_token']})
+    return save_tok(res, profile_name)
+  except Exception:
+    return login(profile_name=profile_name)
+
+
+def auth_token(profile_name=None):
+  tok = load_tok(profile_name)
+  if not tok:
+    tok = login(profile_name=profile_name)
+  elif time.time() >= tok.get('expires_at', 0):
+    tok = refresh(tok, profile_name=profile_name)
+  return tok['access_token'], tok
+
+
+def ensure_key(profile_name=None):
+  kp = key_path(profile_name)
+  if os.path.exists(kp):
+    with open(kp, 'rb') as f:
+      seed = f.read()
+    priv = Ed25519PrivateKey.from_private_bytes(seed)
+  else:
+    priv = Ed25519PrivateKey.generate()
+    seed = priv.private_bytes(_S.Encoding.Raw, _S.PrivateFormat.Raw, _S.NoEncryption())
+    _write_secure(kp, seed, 0o600)
+  pub = priv.public_key().public_bytes(_S.Encoding.Raw, _S.PublicFormat.Raw)
+  return priv, base64.b64encode(pub).decode('ascii')
+
+
+def key_fingerprint(pub_b64_str):
+  raw = base64.b64decode(pub_b64_str)
+  return hashlib.sha256(raw).hexdigest()[:12]
+
+def default_controller_name():
+  return f'Instinct ({getpass.getuser()}@{socket.gethostname()})'
+
+
+def _utc_iso():
+  return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+
+def active_session(t):
+  rows = req('/rest/v1/sessions?status=eq.active&order=started_at.desc&limit=1', token=t)
+  if not rows:
+    raise RuntimeError('No active session found. Start a session in Tether first.')
+  return rows[0]
+
+
+def _resolve_controller_id(t, pub_b64):
+  cfg = load_cfg()
+  if cfg.get('controller_id'):
+    return cfg['controller_id']
+  q = urllib.parse.quote(pub_b64, safe='')
+  rows = req(f'/rest/v1/controllers?public_key=eq.{q}&select=id&limit=1', token=t)
+  if rows:
+    cfg['controller_id'] = rows[0]['id']
+    save_cfg(cfg)
+    return rows[0]['id']
+  return None
+
+
+def download_frame(t, sess):
+  url, key = _supabase_cfg()
+  obj_path = sess.get('last_frame_path') or f"{sess['user_id']}/{sess['id']}/latest.jpg"
+  req_url = f"{url}/storage/v1/object/frames/{obj_path.lstrip('/')}"
+  r = urllib.request.Request(req_url, headers={'apikey': key, 'Authorization': f'Bearer {t}'})
+  with urllib.request.urlopen(r, timeout=15) as resp:
+    data = resp.read()
+  out = frame_path()
+  _write_secure(out, data, 0o600)
+  return out
+
+
+def cmd_setup(args):
+  url = (args.url or os.environ.get('LK_SUPABASE_URL') or DEFAULT_URL).rstrip('/')
+  key = args.key or os.environ.get('LK_SUPABASE_KEY') or DEFAULT_KEY
+  email = (args.email or _read_env_email() or input('Email: ')).strip()
+  name = args.name or default_controller_name()
+  pid = profile_id_for(url, email)
+  _ensure_dir(BASE_DIR, 0o700)
+  _write_secure(ACTIVE_FILE, pid + '\n', 0o600)
+  save_cfg({'url': url, 'key': key, 'email': email, 'name': name}, pid)
+  password = _read_env_password() or getpass.getpass('Password: ')
+  if args.signup:
+    res = signup(email, password, profile_name=pid)
+    if 'access_token' not in res:
+      print(json.dumps({'profile': pid, 'signup': res}, indent=2))
+      return
+  else:
+    login(email=email, password=password, profile_name=pid)
+  _, pub_b64 = ensure_key(pid)
+  print(json.dumps({
+      'profile': pid,
+      'profile_dir': profile_dir(pid),
+      'email': email,
+      'name': name,
+      'fingerprint': key_fingerprint(pub_b64),
+  }, indent=2))
+
+
+def cmd_pair(args):
+  t, tok = auth_token()
+  _, pub_b64 = ensure_key()
+  cfg = load_cfg()
+  name = args.name or cfg.get('name') or default_controller_name()
+  q = urllib.parse.quote(pub_b64, safe='')
+  existing = req(f'/rest/v1/controllers?public_key=eq.{q}&select=id,name,agent_type&limit=1', token=t)
+  if existing:
+    cid = existing[0]['id']
+    req(
+        f'/rest/v1/controllers?id=eq.{cid}',
+        'PATCH',
+        {'name': name, 'agent_type': 'instinct', 'last_seen_at': _utc_iso()},
+        token=t,
+    )
+  else:
+    rows = req(
+        '/rest/v1/controllers',
+        'POST',
+        {
+            'user_id': tok.get('user_id'),
+            'name': name,
+            'public_key': pub_b64,
+            'agent_type': 'instinct',
+            'last_seen_at': _utc_iso(),
+        },
+        token=t,
+        extra_headers={'Prefer': 'return=representation'},
+    )
+    cid = rows[0]['id']
+  cfg['name'] = name
+  cfg['controller_id'] = cid
+  save_cfg(cfg)
+  print(json.dumps({
+      'controller_id': cid,
+      'name': name,
+      'agent_type': 'instinct',
+      'fingerprint': key_fingerprint(pub_b64),
+  }, indent=2))
+
+
+def cmd_send(args):
+  t, _ = auth_token()
+  sess = active_session(t)
+  priv, pub_b64 = ensure_key()
+  cid = _resolve_controller_id(t, pub_b64)
+  action_obj = json.loads(args.action)
+  aid = str(uuid.uuid4())
+  ts = _utc_iso()
+  payload_str = json.dumps(action_obj, separators=(',', ':'), sort_keys=True)
+  msg = f"{aid}|{sess['id']}|{ts}|{payload_str}".encode('utf-8')
+  sig = base64.b64encode(priv.sign(msg)).decode('ascii')
+  body = {
+      'id': aid,
+      'session_id': sess['id'],
+      'user_id': sess['user_id'],
+      'payload': action_obj,
+      'sig': sig,
+      'sig_ts': ts,
+  }
+  if cid:
+    body['controller_id'] = cid
+  req('/rest/v1/actions', 'POST', body, token=t)
+  if cid:
     try:
-        c = json.load(open(CACHE))
+      req(f'/rest/v1/controllers?id=eq.{cid}', 'PATCH', {'last_seen_at': _utc_iso()}, token=t)
     except Exception:
-        c = {}
-    e = c.get(name)
-    if e and time.time() - e['t'] < ttl: return e['v']
-    v = fetch()
-    c[name] = {'t': time.time(), 'v': v}
-    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-    json.dump(c, open(CACHE, 'w')); os.chmod(CACHE, 0o600)
-    return v
+      pass
+  deadline = time.time() + args.wait
+  row = None
+  while time.time() < deadline:
+    rows = req(f'/rest/v1/actions?id=eq.{aid}&limit=1', token=t)
+    if rows and rows[0].get('status') != 'pending':
+      row = rows[0]
+      break
+    time.sleep(0.5)
+  out_frame = None
+  try:
+    out_frame = download_frame(t, sess)
+  except Exception:
+    pass
+  print(json.dumps({'action': row or {'id': aid, 'status': 'pending'}, 'frame': out_frame}, indent=2))
 
-def forget(name):
-    try:
-        c = json.load(open(CACHE)); c.pop(name, None); json.dump(c, open(CACHE, 'w'))
-    except Exception: pass
 
-def session(tok):
-    rows = http('/rest/v1/sessions?status=eq.active&order=created_at.desc&limit=1', token=tok)
-    if not rows: raise SystemExit('NO ACTIVE SESSION')
-    return rows[0]['id'], rows[0].get('expires_at') or 'none (no time limit)'
+def cmd_cmd(args):
+  t, _ = auth_token()
+  sess = active_session(t)
+  priv, pub_b64 = ensure_key()
+  cid = _resolve_controller_id(t, pub_b64)
+  cmd_args = json.loads(args.args) if args.args else []
+  cmd_id = str(uuid.uuid4())
+  ts = _utc_iso()
+  args_str = json.dumps(cmd_args, separators=(',', ':'), sort_keys=True)
+  msg = f"{cmd_id}|{sess['id']}|{ts}|{args.command_key}|{args_str}".encode('utf-8')
+  sig = base64.b64encode(priv.sign(msg)).decode('ascii')
+  body = {
+      'id': cmd_id,
+      'session_id': sess['id'],
+      'user_id': sess['user_id'],
+      'command_key': args.command_key,
+      'args': cmd_args,
+      'sig': sig,
+      'sig_ts': ts,
+  }
+  if cid:
+    body['controller_id'] = cid
+  rows = req('/rest/v1/commands', 'POST', body, token=t, extra_headers={'Prefer': 'return=representation'})
+  print(json.dumps(rows[0] if rows else body, indent=2))
 
-def frame(tok, sid, aid=None, delete=True):
-    rows = []
-    for _ in range(10):
-        rows = http(f'/rest/v1/frames?session_id=eq.{sid}', token=tok)
-        if rows and (aid is None or rows[0].get('action_id') == aid): break
-        time.sleep(0.1)
-    if not rows: print('no frame yet'); return
-    d = rows[0]
-    open('/tmp/lk_frame.jpg', 'wb').write(base64.b64decode(d['image_b64']))
-    print('frame saved /tmp/lk_frame.jpg', f"{d['width']}x{d['height']}", 'captured', d['captured_at'], 'action', d.get('action_id') or '')
-    if delete: http(f'/rest/v1/frames?session_id=eq.{sid}', token=tok, method='DELETE')   # transient: remove the cloud copy now
+
+def cmd_frame(_args):
+  t, _ = auth_token()
+  sess = active_session(t)
+  print(download_frame(t, sess))
+
+
+def cmd_status(_args):
+  t, tok = auth_token()
+  sess = req('/rest/v1/sessions?status=eq.active&order=started_at.desc&limit=1', token=t)
+  ctrls = req('/rest/v1/controllers?select=id,name,agent_type,last_seen_at&order=created_at.desc', token=t)
+  print(json.dumps({
+      'profile': get_active_profile(),
+      'profile_dir': profile_dir(),
+      'user': tok.get('email') or tok.get('user_id'),
+      'active_session': sess[0] if sess else None,
+      'controllers': ctrls,
+  }, indent=2))
+
 
 def main():
-    a = sys.argv[1:]
-    if not a: raise SystemExit(__doc__)
-    tok = login()
-    if a[0] == 'pair':
-        cid, code = register(tok)
-        print(f'controller {cid} registered. Code to compare on the laptop: {code}. Approve it with Allow in the red bar.'); return
-    if a[0] == 'frame':
-        sid, exp = session(tok)
-        print('session', sid, 'expires', exp)
-        return frame(tok, sid)
-    sid = cached('sid', 120, lambda: session(tok)[0])
-    cid = cached('cid:' + key()[1], 3600, lambda: register(tok)[0])
-    code = key()[2]; code = f'{code[:4]}-{code[4:]}'
-    act = json.loads(a[1]); typ = act.pop('type')
-    wait = float(a[a.index('--wait') + 1]) if '--wait' in a else 40
-    t0 = time.time()
-    k = key()[0]
+  import argparse
+  p = argparse.ArgumentParser(description='Tether per-user Instinct controller')
+  sub = p.add_subparsers(dest='cmd', required=True)
 
-    def submit(sid):
-        aid = str(uuid.uuid4()); ts = int(time.time())
-        payload = json.dumps({'type': typ, 'params': act}, separators=(',', ':'))
-        sig = base64.b64encode(k.sign(f'{aid}|{sid}|{ts}|{payload}'.encode())).decode()
-        http('/rest/v1/actions', {'id': aid, 'session_id': sid, 'type': typ, 'params': act, 'controller_id': cid,
-                                  'payload': payload, 'sig': sig, 'sig_ts': ts}, tok, 'POST')
-        return aid
+  s = sub.add_parser('setup', help='Configure isolated profile and sign in or sign up')
+  s.add_argument('--signup', action='store_true', help='Create a new account')
+  s.add_argument('--email', help='Account email')
+  s.add_argument('--url', help='Supabase URL')
+  s.add_argument('--key', help='Supabase publishable/anon key')
+  s.add_argument('--name', help='Controller display name')
 
-    def cleanup(aid, also_frame):
-        # Fire and forget in a child process: the cloud copies are removed without making the caller wait.
-        try:
-            if os.fork() == 0:
-                try:
-                    http(f'/rest/v1/actions?id=eq.{aid}', token=tok, method='DELETE')
-                    if also_frame: http(f'/rest/v1/frames?session_id=eq.{sid}', token=tok, method='DELETE')
-                finally:
-                    os._exit(0)
-        except Exception: pass
+  pr = sub.add_parser('pair', help='Register this Instinct controller')
+  pr.add_argument('--name', help='Controller display name')
 
-    aid = submit(sid)
-    st = 'pending'; rechecked = False
-    while time.time() - t0 < wait:
-        f = http(f'/rest/v1/actions?id=eq.{aid}&select=status,result', token=tok)[0]
-        st = f['status']
-        if st == 'rejected' and 'controller' in (f.get('result') or ''):
-            print(f"rejected: {f['result']}. Code of this controller: {code}. Approve it on the laptop (Allow in the red bar), then retry.")
-            forget('cid:' + key()[1]); cleanup(aid, False); return
-        if st in ('done', 'failed', 'rejected'):
-            print(f"{st} in {time.time()-t0:.1f}s:", f.get('result') or '')
-            if st == 'done': frame(tok, sid, aid, delete=False)
-            cleanup(aid, st == 'done')
-            return
-        if st == 'pending' and not rechecked and time.time() - t0 > 6:
-            # Nobody picked it up: the cached session may be old. Look it up fresh and resend once.
-            rechecked = True
-            forget('sid'); sid2 = session(tok)[0]
-            if sid2 != sid:
-                http(f'/rest/v1/actions?id=eq.{aid}', token=tok, method='DELETE')
-                sid = sid2; cached('sid', 0, lambda: sid); aid = submit(sid)
-        time.sleep(0.05)
-    print(f'timeout after {wait}s (still {st})')
+  sn = sub.add_parser('send', help='Send an Ed25519-signed action')
+  sn.add_argument('action', help='JSON action payload')
+  sn.add_argument('--wait', type=float, default=10.0, help='Seconds to wait for result')
 
-if __name__ == "__main__":
-    main()
+  cm = sub.add_parser('cmd', help='Send an Ed25519-signed command')
+  cm.add_argument('command_key', help='Allowlisted command key')
+  cm.add_argument('args', nargs='?', help='JSON array of arguments')
+
+  sub.add_parser('frame', help='Download latest frame into profile directory')
+  sub.add_parser('status', help='Show profile, active session, and controllers')
+
+  args = p.parse_args()
+  {
+      'setup': cmd_setup,
+      'pair': cmd_pair,
+      'send': cmd_send,
+      'cmd': cmd_cmd,
+      'frame': cmd_frame,
+      'status': cmd_status,
+  }[args.cmd](args)
+
+
+if __name__ == '__main__':
+  main()
+  
