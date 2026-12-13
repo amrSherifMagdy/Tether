@@ -24,7 +24,7 @@ import urllib.request
 import uuid
 from cryptography.hazmat.primitives import serialization as _S
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-DEFAULT_URL = 'https://' + 'ymtahnystphyeoqggqko' + '.supabase.co'
+DEFAULT_URL = 'https://' + 'ymtahnystphyueoqgqko' + '.supabase.co'
 DEFAULT_KEY = 'sb_publishable_nMT4XsdfthMBja2WMCVckA_ng6uf1pq'
 BASE_DIR = os.path.expanduser('~/.lk')
 PROFILES_DIR = os.path.join(BASE_DIR, 'profiles')
