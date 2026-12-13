@@ -269,15 +269,16 @@ def _resolve_controller_id(t, pub_b64):
 
 
 def download_frame(t, sess):
-  url, key = _supabase_cfg()
-  obj_path = sess.get('last_frame_path') or f"{sess['user_id']}/{sess['id']}/latest.jpg"
-  req_url = f"{url}/storage/v1/object/frames/{obj_path.lstrip('/')}"
-  r = urllib.request.Request(req_url, headers={'apikey': key, 'Authorization': f'Bearer {t}'})
-  with urllib.request.urlopen(r, timeout=15) as resp:
-    data = resp.read()
+  rows = req(
+      f"/rest/v1/frames?select=width,height,captured_at,image_b64&session_id=eq.{sess['id']}&limit=1",
+      token=t,
+  )
+  if not rows:
+    raise SystemExit('no frame yet')
+  d = rows[0]
   out = frame_path()
-  _write_secure(out, data, 0o600)
-  return out
+  _write_secure(out, base64.b64decode(d['image_b64']), 0o600)
+  return f"{out} ({d['width']}x{d['height']} captured {d['captured_at']})"
 
 
 def cmd_setup(args):
@@ -355,15 +356,17 @@ def cmd_send(args):
   cid = _resolve_controller_id(t, pub_b64)
   action_obj = json.loads(args.action)
   aid = str(uuid.uuid4())
-  ts = _utc_iso()
-  payload_str = json.dumps(action_obj, separators=(',', ':'), sort_keys=True)
+  ts = int(time.time())
+  typ = action_obj.pop('type')
+  payload_str = json.dumps({'type': typ, 'params': action_obj}, separators=(',', ':'))
   msg = f"{aid}|{sess['id']}|{ts}|{payload_str}".encode('utf-8')
   sig = base64.b64encode(priv.sign(msg)).decode('ascii')
   body = {
       'id': aid,
       'session_id': sess['id'],
-      'user_id': sess['user_id'],
-      'payload': action_obj,
+      'type': typ,
+      'params': action_obj,
+      'payload': payload_str,
       'sig': sig,
       'sig_ts': ts,
   }
