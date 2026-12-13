@@ -249,7 +249,7 @@ def _utc_iso():
 
 
 def active_session(t):
-  rows = req('/rest/v1/sessions?status=eq.active&order=started_at.desc&limit=1', token=t)
+  rows = req('/rest/v1/sessions?status=eq.active&order=created_at.desc&limit=1', token=t)
   if not rows:
     raise RuntimeError('No active session found. Start a session in Tether first.')
   return rows[0]
@@ -425,7 +425,7 @@ def cmd_frame(_args):
 
 def cmd_status(_args):
   t, tok = auth_token()
-  sess = req('/rest/v1/sessions?status=eq.active&order=started_at.desc&limit=1', token=t)
+  sess = req('/rest/v1/sessions?status=eq.active&order=created_at.desc&limit=1', token=t)
   ctrls = req('/rest/v1/controllers?select=id,name,agent_type,last_seen_at&order=created_at.desc', token=t)
   print(json.dumps({
       'profile': get_active_profile(),
