@@ -316,22 +316,22 @@ def cmd_pair(args):
   existing = req(f'/rest/v1/controllers?public_key=eq.{q}&select=id,name,agent_type&limit=1', token=t)
   if existing:
     cid = existing[0]['id']
-    req(
-        f'/rest/v1/controllers?id=eq.{cid}',
-        'PATCH',
-        {'name': name, 'agent_type': 'instinct', 'last_seen_at': _utc_iso()},
-        token=t,
-    )
+    try:
+      req(
+          f'/rest/v1/controllers?id=eq.{cid}',
+          'PATCH',
+          {'name': name, 'agent_type': 'instinct', 'last_seen_at': _utc_iso()},
+          token=t,
+      )
+    except Exception as e:
+      print('note: could not update the existing controller row:', e)
   else:
     rows = req(
         '/rest/v1/controllers',
         'POST',
         {
-            'user_id': tok.get('user_id'),
             'name': name,
             'public_key': pub_b64,
-            'agent_type': 'instinct',
-            'last_seen_at': _utc_iso(),
         },
         token=t,
         extra_headers={'Prefer': 'return=representation'},
